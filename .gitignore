@@ -13,6 +13,8 @@ config.json
 
 # Arquivos sensiveis ou especificos de maquina
 *.der
+# Exceto as politicas oficiais do ITI usadas nos testes
+!tests/fixtures/icp_brasil/*.der
 *.pfx
 *.p12
 *.pem
