@@ -1,0 +1,275 @@
+Próximas evoluções recomendadas
+
+Agora as melhorias deixam de ser estruturais e passam a ser recursos adicionais.
+
+Prioridade Alta
+ Configurar posição da assinatura pela interface;
+ Configurar nome do assinante pelo config.json;
+ Configurar motivo e local da assinatura pelo config.json;
+ Permitir alterar automaticamente o formato visual do carimbo.
+Prioridade Média
+ Gerar relatório em Excel (.xlsx);
+ Adicionar ícone ao executável;
+ Tela "Sobre";
+ Histórico dos últimos processamentos.
+Prioridade Baixa
+ Seleção automática do certificado do token;
+ Atualizador automático;
+ Modo escuro;
+ Estatísticas de utilização.
+Próximo grande passo
+
+Na minha opinião, a evolução mais útil agora seria:
+
+Gerar o executável (.EXE)
+
+Utilizando:
+
+pyinstaller --onefile --windowed interface.py
+
+com:
+
+ícone personalizado;
+inclusão do config.json;
+inclusão do certificado.der;
+estrutura pronta para distribuição aos usuários.
+
+Assim você terá um instalador corporativo, sem necessidade de abrir Prompt de Comando ou ativar venv.
+
+Situação atual do projeto
+Status: ESTÁVEL
+Versão: 1.0
+Uso recomendado: Produção
+Risco: Baixo
+
+Parabéns. Você saiu de um assinador básico para uma aplicação robusta, com processamento em lote, cancelamento seguro, persistência de configurações e relatórios automáticos. Isso já atende muito bem um ambiente corporativo de assinatura digital A3.
+
+
+
+_________________________________________________________________________________________
+
+
+FASE 1 (agora)
+Configurar posição da assinatura pela interface
+
+Excelente.
+
+O usuário arrasta a assinatura em um PDF de exemplo.
+
+Salva em:
+
+{
+    "assinatura": {
+        "x": 20,
+        "y": 20,
+        "largura": 250,
+        "altura": 100
+    }
+}
+Configurar modelo visual do carimbo
+
+Excelente também.
+
+Exemplo:
+
+{
+    "carimbo": {
+        "modelo": 2
+    }
+}
+
+Modelo 1:
+
+Assinado digitalmente por:
+Nome
+Data
+
+Modelo 2:
+
+Documento assinado digitalmente
+
+Nome:
+CPF:
+Data:
+
+Modelo 3:
+
+Nome
+Data
+ICP-Brasil
+FASE 2 (importante)
+Eliminar dependências fixas
+
+Hoje:
+
+CERT_LABEL =
+    "CLAUDIO BONFIM..."
+
+Deveria virar:
+
+certificados = localizar_certificados(pin)
+
+↓
+
+Usuário escolhe:
+
+1 - Claudio Bonfim
+2 - Empresa XYZ
+3 - Cartão OAB
+
+↓
+
+Sistema salva:
+
+{
+    "ultimo_certificado":
+        "SERIAL_DO_CERTIFICADO"
+}
+FASE 3 (arquitetura definitiva)
+
+Aqui entra a sua ideia.
+
+Repositório do Windows
+
+Arquitetura:
+
+Windows Certificate Store
+        ↓
+Selecionar certificado
+        ↓
+pyHanko
+        ↓
+Assinar
+Vantagens
+✓ Token SafeSign
+
+✓ Token GD
+
+✓ Token Certisign
+
+✓ Cartão OAB
+
+✓ Cartão e-CPF
+
+✓ Cartão e-CNPJ
+
+✓ Certificados A1
+
+✓ Certificados instalados no Windows
+Desvantagens
+
+Aqui está o problema.
+
+O pyHanko não conversa diretamente com o Repositório do Windows.
+
+Ele trabalha melhor com:
+
+PKCS#11
+PKCS#12
+PEM
+DER
+
+Para usar o Windows Store existem três caminhos.
+
+Caminho A
+
+Usar:
+
+win32crypt
+
+ou
+
+cryptography
+
+para enumerar certificados.
+
+Depois:
+
+Windows
+↓
+extrair chave
+↓
+adaptar para pyHanko
+
+É difícil.
+
+Caminho B
+
+Usar a API CNG do Windows.
+
+Exemplo:
+
+NCrypt*
+CryptAcquireCertificatePrivateKey*
+
+Muito robusto.
+
+Muito complexo.
+
+Caminho C (o que eu faria)
+
+Criar um provedor híbrido.
+
+Arquitetura:
+
+Assinador PDF
+        ↓
+Descobrir certificados
+        ↓
+┌────────────┐
+│ Windows    │
+└────────────┘
+
+┌────────────┐
+│ PKCS#11    │
+└────────────┘
+
+┌────────────┐
+│ A1 PFX     │
+└────────────┘
+        ↓
+Selecionar certificado
+        ↓
+Assinar
+
+Isso transforma o projeto num produto.
+
+Minha recomendação
+
+Eu faria exatamente nesta ordem:
+
+Etapa 1
+✓ Configuração visual da assinatura
+✓ Modelos de carimbo
+Etapa 2
+
+Eliminar:
+
+CERT_LABEL
+certificado.der
+
+e descobrir automaticamente os certificados do token.
+
+Etapa 3
+
+Suporte a:
+
+PKCS#11 genérico
+
+permitindo configurar a DLL:
+
+{
+    "pkcs11": {
+        "dll":
+            "C:\\Windows\\System32\\aetpkss1.dll"
+    }
+}
+Etapa 4
+
+Implementar suporte ao Windows Store.
+
+A partir da Etapa 3, você já teria um assinador muito mais poderoso que a maioria dos assinadores internos das empresas.
+
+A Etapa 4 transformaria o projeto numa solução praticamente universal para certificados digitais no ecossistema Windows.
+
+Se eu estivesse conduzindo esse projeto, eu começaria agora pela configuração visual da assinatura pela interface, porque ela é relativamente simples e traz um ganho enorme para o usuário. Depois disso, partiria imediatamente para a remoção do certificado.der e do CERT_LABEL fixos, que hoje são o maior ponto de acoplamento do sistema.

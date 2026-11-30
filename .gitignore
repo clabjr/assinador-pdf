@@ -1,0 +1,36 @@
+venv/
+venv313/
+build_log.txt
+build/
+dist/
+__pycache__/
+.pytest_cache/
+*.py[cod]
+
+# Configuracao local do usuario
+config.json
+*.local.json
+
+# Arquivos sensiveis ou especificos de maquina
+*.der
+*.pfx
+*.p12
+*.pem
+*.key
+
+# Saidas comuns do aplicativo
+*_assinado.pdf
+*_assinado_*.pdf
+*.parcial
+relatorio_assinatura_*.csv
+
+# Editor/Sistema
+.idea/
+.vscode/
+Thumbs.db
+.DS_Store
+
+# Arquivos de trabalho
+Claude outputs/
+build_log.txt
+venv313/

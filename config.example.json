@@ -1,0 +1,30 @@
+{
+    "ultima_pasta_entrada": "",
+    "ultima_pasta_saida": "",
+    "assinatura": {
+        "pagina": 1,
+        "x": 20,
+        "y": 20,
+        "largura": 250,
+        "altura": 100,
+        "modo": "manual",
+        "termo": "",
+        "posicao_termo": "abaixo",
+        "deslocamento_x": 0,
+        "deslocamento_y": 8
+    },
+    "modelo_carimbo": 1,
+    "carimbo_selecionado": {
+        "tipo": "interno",
+        "modelo": 1,
+        "caminho": ""
+    },
+    "carimbos_personalizados": [],
+    "pasta_modelos_carimbo": "D:\\DOCS\\Pictures\\Assinatura\\Modelos",
+    "abrir_pasta_ao_finalizar": true,
+    "ultimo_certificado": "",
+    "motivo_assinatura": "Assinado digitalmente",
+    "local_assinatura": "Brasil",
+    "url_carimbo_tempo": "",
+    "padrao_assinatura": "icp_adobe"
+}

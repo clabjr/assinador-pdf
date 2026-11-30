@@ -1,0 +1,7 @@
+PyQt6
+pyHanko[opentype]
+pikepdf
+PyMuPDF
+asn1crypto
+Pillow
+pywin32
