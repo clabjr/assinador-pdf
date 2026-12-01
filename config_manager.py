@@ -49,6 +49,12 @@ CONFIG_PADRAO = {
     "local_assinatura": "Brasil",
     "url_carimbo_tempo": "",
     "padrao_assinatura": "icp_adobe",
+    # Validacao de longo prazo (LTV): desligada por padrao; o limite evita
+    # que o PDF fique pesado quando a LCR da autoridade certificadora e grande.
+    "ltv_ativo": False,
+    "ltv_limite_kb": 300,
+    "salvar_relatorio": True,
+    "verificacao_online": True,
     "verificar_atualizacoes": True,
     "versao_ignorada": "",
     "repositorio_atualizacao": "",

@@ -34,6 +34,43 @@ class ErroAssinatura(Exception):
     """Erro de regra de negocio: nao adianta reparar o PDF e tentar de novo."""
 
 
+# Antecedencia do aviso de vencimento do certificado.
+DIAS_AVISO_VENCIMENTO = 30
+
+
+def validade_certificado(cert):
+    """(inicio, fim) da validade do certificado (asn1crypto), em UTC."""
+    validade = cert["tbs_certificate"]["validity"]
+    return validade["not_before"].native, validade["not_after"].native
+
+
+def dias_para_vencer(cert, agora=None):
+    """Dias inteiros que faltam para o certificado vencer (negativo: vencido)."""
+    from datetime import timezone
+
+    agora = agora or datetime.now(timezone.utc)
+    _inicio, fim = validade_certificado(cert)
+    return (fim - agora).days
+
+
+def verificar_validade_certificado(cert, agora=None):
+    """Impede assinar com certificado vencido ou ainda nao valido."""
+    from datetime import timezone
+
+    agora = agora or datetime.now(timezone.utc)
+    inicio, fim = validade_certificado(cert)
+    if agora > fim:
+        raise ErroAssinatura(
+            f"O certificado venceu em {fim.astimezone().strftime('%d/%m/%Y')}. "
+            "Assinaturas feitas com ele nao sao validas. Renove o certificado."
+        )
+    if agora < inicio:
+        raise ErroAssinatura(
+            "O certificado so passa a valer em "
+            f"{inicio.astimezone().strftime('%d/%m/%Y %H:%M')}."
+        )
+
+
 def _nome_saida_unico(caminho_base):
     caminho_base = Path(caminho_base)
 
@@ -1025,6 +1062,7 @@ def assinar_pdf(caminho_pdf, signer, pasta_saida=None, config=None):
     pasta.mkdir(parents=True, exist_ok=True)
     destino = _nome_saida_unico(pasta / f"{caminho_original.stem}_assinado.pdf")
 
+    verificar_validade_certificado(signer.signing_cert)
     _preparar_politica(config, signer)
     nome_assinante, subject_native = _dados_assinante(signer)
     carimbo, modelo = _carimbo_e_modelo(config)

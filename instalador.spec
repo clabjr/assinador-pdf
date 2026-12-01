@@ -13,6 +13,7 @@ a = Analysis(
     datas=[
         ('dist\\Assinador PDF.exe', '.'),
         ('dist\\Desinstalador Assinador PDF.exe', '.'),
+        ('dist\\CBJ Signer Menu.exe', '.'),
         ('assets\\app_icon.png', '.'),
         ('assets\\app_icon.ico', '.'),
     ],

@@ -10,6 +10,7 @@ NOMES_ANTIGOS = ("Assinador PDF",)
 PASTA_APP = "AssinadorPDF"
 EXE_APP = "Assinador PDF.exe"
 EXE_DESINSTALADOR = "Desinstalador Assinador PDF.exe"
+EXE_LANCADOR = "CBJ Signer Menu.exe"
 ICONE_ATALHO = "app_icon.ico"
 
 
@@ -62,7 +63,18 @@ def desinstalar():
         remover_arquivo(grupo / f"Desinstalar {nome}.lnk")
         remover_pasta_vazia(grupo)
 
+    try:
+        import integracao_windows
+
+        integracao_windows.remover_menu()
+    except Exception:
+        pass
+
     remover_arquivo(pasta_instalacao / EXE_APP)
+    remover_arquivo(pasta_instalacao / EXE_LANCADOR)
+    pasta_local = localappdata / PASTA_APP
+    shutil.rmtree(pasta_local / "fila", ignore_errors=True)
+    remover_pasta_vazia(pasta_local)
 
     manter_config = mensagem(
         "Deseja manter os carimbos e configuracoes salvas do usuario?",

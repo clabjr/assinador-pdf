@@ -13,6 +13,7 @@ NOMES_ANTIGOS = ("Assinador PDF",)
 PASTA_APP = "AssinadorPDF"
 EXE_APP = "Assinador PDF.exe"
 EXE_DESINSTALADOR = "Desinstalador Assinador PDF.exe"
+EXE_LANCADOR = "CBJ Signer Menu.exe"  # menu do botao direito do Explorador
 ICONE_SPLASH = "app_icon.png"
 ICONE_ATALHO = "app_icon.ico"
 TEMPO_SPLASH_SEGUNDOS = 1  # tempo minimo, evita que a tela "pisque"
@@ -216,6 +217,8 @@ def _instalar(splash, modo_atualizacao=False):
     destino_exe = pasta_instalacao / EXE_APP
     destino_desinstalador = pasta_instalacao / EXE_DESINSTALADOR
     destino_icone = pasta_instalacao / ICONE_ATALHO
+    origem_lancador = caminho_recurso(EXE_LANCADOR)
+    destino_lancador = pasta_instalacao / EXE_LANCADOR
 
     if destino_exe.exists():
         if not remover_com_espera(destino_exe, 20 if modo_atualizacao else 0):
@@ -235,12 +238,18 @@ def _instalar(splash, modo_atualizacao=False):
             )
             return 1
 
-    splash.atualizar("Copiando arquivos...")
-    for origem, destino in (
+    arquivos = [
         (origem_exe, destino_exe),
         (origem_desinstalador, destino_desinstalador),
         (origem_icone, destino_icone),
-    ):
+    ]
+    if origem_lancador.exists():
+        # O lancador so fica preso por um instante (ao usar o menu).
+        remover_com_espera(destino_lancador, 5)
+        arquivos.append((origem_lancador, destino_lancador))
+
+    splash.atualizar("Copiando arquivos...")
+    for origem, destino in arquivos:
         # Copia para um arquivo temporario e troca de uma vez: uma falha no
         # meio da copia nunca deixa um executavel pela metade.
         temporario = destino.with_name(destino.name + ".novo")
@@ -267,6 +276,15 @@ def _instalar(splash, modo_atualizacao=False):
             (start_menu / nome).rmdir()  # so remove se estiver vazia
         except OSError:
             pass
+
+    if origem_lancador.exists():
+        splash.atualizar("Configurando o menu do botao direito...")
+        try:
+            import integracao_windows
+
+            integracao_windows.registrar_menu(pasta_instalacao)
+        except Exception:
+            pass  # o programa funciona normalmente sem o menu
 
     splash.atualizar("Criando atalhos...")
     criar_atalho(desktop / f"{NOME_APP}.lnk", destino_exe, destino_icone)

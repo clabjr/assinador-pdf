@@ -12,14 +12,18 @@ python -m venv venv
 
 ## Recursos
 
-- Assinatura em lote, com cancelamento seguro e relatório CSV opcional.
+- Assinatura em lote, com cancelamento seguro e relatório do lote em PDF (certificado usado, configuração, resumo e situação de cada arquivo).
+- **Verificar Assinaturas**: confere quem assinou, quando, a política, se o documento foi alterado e se o certificado é confiável neste computador (autoridades do repositório do Windows; consulta de revogação on-line opcional).
+- **Menu do botão direito** do Explorador: "Assinar com CBJ Signer" e "Verificar assinaturas (CBJ Signer)" em PDFs, "Assinar PDFs da pasta com CBJ Signer" em pastas.
+- **Validação de longo prazo (LTV), opcional**: grava no PDF as LCR/OCSP do momento da assinatura (dicionário `/DSS`, fora do trecho assinado). Se passar do limite `ltv_limite_kb` (padrão 300 KB), o arquivo fica sem LTV.
+- **Validade do certificado**: certificados vencidos são bloqueados; aviso quando faltam 30 dias ou menos.
 - Arquivos podem ser escolhidos em "Selecionar Arquivos" ou arrastados para a janela (PDFs ou pastas; de uma pasta são usados os PDFs do primeiro nível).
 - A pasta de destino sugerida é a mesma dos arquivos originais.
 - **Política de assinatura ICP-Brasil** (veja abaixo).
 - **Várias assinaturas no mesmo PDF**: cada assinatura recebe um campo próprio (`Assinatura1`, `Assinatura2`...). As assinaturas existentes são preservadas.
 - **Motivo e local** da assinatura editáveis na tela.
 - **Carimbo do tempo (opcional)**: informe o endereço de um servidor de carimbo do tempo (RFC 3161) para que a data e a hora da assinatura sejam atestadas por ele, e não pelo relógio do computador.
-- Posicionamento do carimbo visual manual (editor visual) ou por termo no documento, como `Gestor Tecnico:`. O modo por termo exige PDF com texto pesquisável; PDFs escaneados precisam de OCR antes.
+- Posicionamento do carimbo visual manual (editor visual, com o carimbo real na página e redimensionamento pelo canto) ou por termo no documento, como `Gestor Tecnico:` (com pré-visualização em cada PDF e ajuste do deslocamento arrastando o carimbo). O modo por termo exige PDF com texto pesquisável; PDFs escaneados precisam de OCR antes.
 - Carimbos visuais internos ou personalizados (imagem + campos do certificado), com importação e exportação.
 
 ## Política de assinatura ICP-Brasil
@@ -79,10 +83,14 @@ Configurações e carimbos são mantidos. A verificação automática pode ser d
 
 ### Publicar uma nova versão
 
-1. Altere `VERSAO` em `versao.py` (ex.: `2.1.0`).
+1. Altere `VERSAO` em `versao.py` (ex.: `2.2.0`).
 2. Escreva as novidades em `NOVIDADES.md`; o texto aparece para o usuário no aviso de atualização.
-3. Gere os executáveis (`gerar_executaveis.bat`).
-4. Rode `publicar_versao.ps1`. Ele confere se o instalador é da versão certa, gera o `SHA256SUMS.txt` e cria a Release `v2.1.0` com o GitHub CLI (`gh`). Sem o `gh`, ele mostra o passo a passo para publicar pelo site.
+3. Envie as alterações para o GitHub (GitHub Desktop: *Commit* e *Push*).
+4. No site do repositório, aba **Actions** > **Publicar versao** > **Run workflow**.
+
+O servidor do GitHub roda os testes, gera os executáveis a partir do código do repositório e cria a Release `v2.2.0` com o instalador e o `SHA256SUMS.txt`. Se algum teste falhar, nada é publicado. A cada envio para o GitHub, o fluxo **Testes** também roda sozinho.
+
+Alternativa manual: gerar os executáveis com `gerar_executaveis.bat` e rodar `publicar_versao.ps1`.
 
 ## Empacotamento
 
@@ -91,8 +99,8 @@ Dê dois cliques em `gerar_executaveis.bat`. O script:
 1. usa o ambiente `venv` se ele estiver íntegro; se o Python que o criou não existir mais, usa (ou cria) o ambiente `venv313` com `C:\Program Files\Python313\python.exe`;
 2. instala as dependências (`requirements-dev.txt`);
 3. roda os testes e para se algum falhar;
-4. gera, nesta ordem, `Assinador PDF.exe`, `Desinstalador Assinador PDF.exe` e `Instalador Assinador PDF.exe` na pasta `dist`.
+4. gera, nesta ordem, `Assinador PDF.exe`, `CBJ Signer Menu.exe` (lançador do menu do botão direito), `Desinstalador Assinador PDF.exe` e `Instalador Assinador PDF.exe` na pasta `dist`.
 
-O registro completo fica em `build_log.txt`. O instalador inclui os outros dois executáveis, por isso é gerado por último. Ele instala em `%LOCALAPPDATA%\Programs\AssinadorPDF` e cria atalhos na Área de Trabalho e no Menu Iniciar.
+O registro completo fica em `build_log.txt`. O instalador inclui os outros executáveis, por isso é gerado por último. Ele instala em `%LOCALAPPDATA%\Programs\AssinadorPDF`, cria atalhos na Área de Trabalho e no Menu Iniciar e registra o menu do botão direito do Explorador (somente para o usuário atual; o desinstalador remove).
 
 O `interface.spec` deixa de fora o módulo opcional de análise de layout do PyMuPDF (modelos ONNX, numpy, onnxruntime), que o Assinador não usa.

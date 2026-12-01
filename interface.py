@@ -32,14 +32,16 @@ from PyQt6.QtWidgets import (
     QCheckBox,
 )
 from PyQt6.QtCore import QThread, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QIcon, QPixmap
+from PyQt6.QtGui import QColor, QIcon, QPixmap
 
 from config_manager import carregar_config, definir_valor, obter_valor
-from editor_assinatura import EditorAssinaturaDialog
+from editor_assinatura import EditorAssinaturaDialog, PreviaTermoDialog
+import fila_arquivos
+from instancia import ReceptorPedidos
+from janela_verificacao import VerificarAssinaturasDialog
 from seletor_carimbo import SelecionarCarimboDialog, nome_carimbo
 import politica_icp
-from assinatura import pdf_possui_assinaturas
-from win_cert_manager import listar_certificados_windows
+from assinatura import DIAS_AVISO_VENCIMENTO, dias_para_vencer, pdf_possui_assinaturas
 from worker import AssinaturaWorker
 from relatorio import gerar_relatorio
 from window_state import (
@@ -169,11 +171,44 @@ QProgressBar::chunk {
 """
 
 
-def _certificado_vencido(validade):
+def listar_certificados_windows():
+    from win_cert_manager import listar_certificados_windows as listar
+
+    return listar()
+
+
+def _dias_restantes(cert):
+    """Dias ate o certificado vencer (negativo: vencido); None se desconhecido."""
     try:
-        return datetime.strptime(validade, "%d/%m/%Y").date() < datetime.now().date()
+        from asn1crypto import x509 as asn1_x509
+
+        return dias_para_vencer(asn1_x509.Certificate.load(cert["der"]))
+    except Exception:
+        try:
+            fim = datetime.strptime(cert.get("not_after") or "", "%d/%m/%Y").date()
+            return (fim - datetime.now().date()).days
+        except (TypeError, ValueError):
+            return None
+
+
+def _ainda_nao_valido(cert):
+    try:
+        inicio = datetime.strptime(cert.get("not_before") or "", "%d/%m/%Y").date()
+        return inicio > datetime.now().date()
     except (TypeError, ValueError):
         return False
+
+
+def _texto_validade(dias):
+    if dias is None:
+        return ""
+    if dias < 0:
+        return "  [VENCIDO]"
+    if dias == 0:
+        return "  [VENCE HOJE]"
+    if dias <= DIAS_AVISO_VENCIMENTO:
+        return f"  [VENCE EM {dias} DIA{'S' if dias > 1 else ''}]"
+    return ""
 
 
 class SelecionarCertificadoDialog(QDialog):
@@ -194,19 +229,23 @@ class SelecionarCertificadoDialog(QDialog):
         )
         layout.addWidget(self.lista)
 
+        self._certificados = {}
         for cert in certificados:
             label = cert.get("label") or "(sem nome)"
             issuer = cert.get("issuer") or ""
             validade = cert.get("not_after") or ""
             thumbprint = cert.get("thumbprint") or ""
+            dias = _dias_restantes(cert)
+            self._certificados[thumbprint] = (cert, dias)
 
-            vencido = _certificado_vencido(validade)
             item = QListWidgetItem(
-                f"{label}{'  [VENCIDO]' if vencido else ''}\n"
+                f"{label}{_texto_validade(dias)}\n"
                 f"Emitido por: {issuer}\nValidade: {validade}"
             )
-            if vencido:
+            if dias is not None and dias < 0 or _ainda_nao_valido(cert):
                 item.setForeground(Qt.GlobalColor.darkRed)
+            elif dias is not None and dias <= DIAS_AVISO_VENCIMENTO:
+                item.setForeground(QColor("#b45309"))
             item.setData(256, thumbprint)
             self.lista.addItem(item)
 
@@ -233,7 +272,32 @@ class SelecionarCertificadoDialog(QDialog):
             QMessageBox.warning(self, "Aviso", "Selecione um certificado.")
             return
 
-        self.certificado_selecionado = item.data(256)
+        thumbprint = item.data(256)
+        cert, dias = self._certificados.get(thumbprint, ({}, None))
+
+        if dias is not None and dias < 0:
+            QMessageBox.warning(
+                self, "Certificado vencido",
+                f"O certificado venceu em {cert.get('not_after')}.\n\n"
+                "Assinaturas feitas com ele nao sao validas. Escolha outro "
+                "certificado ou renove este.",
+            )
+            return
+        if _ainda_nao_valido(cert):
+            QMessageBox.warning(
+                self, "Certificado ainda nao valido",
+                f"Este certificado so passa a valer em {cert.get('not_before')}.",
+            )
+            return
+        if dias is not None and dias <= DIAS_AVISO_VENCIMENTO:
+            quando = "hoje" if dias == 0 else f"em {dias} dia{'s' if dias > 1 else ''}"
+            QMessageBox.information(
+                self, "Certificado perto de vencer",
+                f"Atencao: este certificado vence {quando} ({cert.get('not_after')}).\n\n"
+                "A assinatura sera feita normalmente, mas providencie a renovacao.",
+            )
+
+        self.certificado_selecionado = thumbprint
         salvar_estado_janela(self)
         super().accept()
 
@@ -394,6 +458,15 @@ class Janela(QWidget):
         )
         topo_layout.addWidget(self.titulo, 1)
 
+        self.botao_verificar = QPushButton("Verificar Assinaturas")
+        self.botao_verificar.setObjectName("btnSecondary")
+        self.botao_verificar.setToolTip(
+            "Confere as assinaturas digitais de PDFs: quem assinou, quando, se o "
+            "documento foi alterado e se o certificado e confiavel."
+        )
+        self.botao_verificar.clicked.connect(lambda: self.abrir_verificacao())
+        topo_layout.addWidget(self.botao_verificar)
+
         self.botao_sobre = QPushButton("Sobre")
         self.botao_sobre.setObjectName("btnSecondary")
         self.botao_sobre.setToolTip("Mostra o nome do software, desenvolvedor e versao.")
@@ -481,6 +554,20 @@ class Janela(QWidget):
         )
         layout_dados.addWidget(self.txt_tsa, 2, 1, 1, 3)
 
+        self.chk_ltv = QCheckBox(
+            "Incluir dados de validacao de longo prazo (LTV) no PDF assinado"
+        )
+        self.chk_ltv.setChecked(bool(config.get("ltv_ativo")))
+        limite_ltv = int(config.get("ltv_limite_kb") or 300)
+        self.chk_ltv.setToolTip(
+            "Grava no PDF as listas de revogacao (LCR/OCSP) do momento da assinatura, "
+            "para que ela continue verificavel depois que o certificado vencer.\n"
+            "A assinatura em si nao muda (continua AD-RB/AD-RT). Precisa de internet.\n"
+            f"Se esses dados passarem de {limite_ltv} KB em um arquivo, o PDF fica sem "
+            "LTV, para nao ficar pesado (o registro informa)."
+        )
+        layout_dados.addWidget(self.chk_ltv, 3, 1, 1, 3)
+
         main_layout.addWidget(grupo_dados)
 
         grupo_posicionamento = QGroupBox("Posicionamento da Assinatura")
@@ -558,6 +645,14 @@ class Janela(QWidget):
         layout_linha.addWidget(QLabel("Vertical:"))
         layout_linha.addWidget(self.criar_controle_deslocamento(self.sb_desloc_y))
         layout_linha.addStretch(1)
+        self.botao_previa_termo = QPushButton("Pre-visualizar")
+        self.botao_previa_termo.setObjectName("btnSecondary")
+        self.botao_previa_termo.setToolTip(
+            "Mostra nos PDFs onde o termo foi encontrado e onde o carimbo vai ficar. "
+            "Permite arrastar o carimbo para ajustar o deslocamento."
+        )
+        self.botao_previa_termo.clicked.connect(self.previsualizar_termo)
+        layout_linha.addWidget(self.botao_previa_termo)
 
         layout_posicionamento.addWidget(QLabel("Deslocamento:"), 3, 0)
         layout_posicionamento.addWidget(linha_deslocamento, 3, 1)
@@ -746,6 +841,106 @@ class Janela(QWidget):
 
         if self.cb_modo_posicao.currentIndex() == 0:
             self.abrir_editor_visual()
+
+    # ---- Menu do botao direito / linha de comando --------------------------
+
+    def pode_receber_pedidos(self):
+        """Pedidos do menu esperam o lote terminar e as janelas modais fecharem."""
+        return self._pode_receber_arquivos() and QApplication.activeModalWidget() is None
+
+    def trazer_para_frente(self):
+        if self.isMinimized():
+            self.showNormal()
+        self.show()
+        self.raise_()
+        self.activateWindow()
+
+    def receber_pedidos(self, pedidos):
+        self.trazer_para_frente()
+        verificar = pedidos.get("verificar") or []
+        assinar = pedidos.get("assinar") or []
+        if verificar:
+            self.abrir_verificacao(verificar)
+        if assinar:
+            arquivos = self._pdfs_dos_caminhos(assinar)
+            if arquivos:
+                QTimer.singleShot(0, lambda: self.carregar_arquivos(arquivos))
+            else:
+                QMessageBox.warning(self, "Aviso", "Nenhum arquivo PDF foi encontrado nos itens enviados.")
+
+    def abrir_verificacao(self, arquivos=None):
+        dialogo = getattr(self, "_dialogo_verificacao", None)
+        if dialogo is None or not dialogo.isVisible():
+            dialogo = VerificarAssinaturasDialog(arquivos, self)
+            dialogo.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+            dialogo.destroyed.connect(lambda *_: setattr(self, "_dialogo_verificacao", None))
+            self._dialogo_verificacao = dialogo
+            dialogo.show()
+        elif arquivos:
+            dialogo.adicionar(arquivos)
+        dialogo.raise_()
+        dialogo.activateWindow()
+
+    def previsualizar_termo(self):
+        termo = self.txt_termo_assinatura.text().strip()
+        if not termo:
+            QMessageBox.warning(self, "Aviso", "Informe o termo que determina o local da assinatura.")
+            return
+
+        arquivos = list(self.arquivos_pdf)
+        if not arquivos:
+            arquivos, _ = QFileDialog.getOpenFileNames(
+                self, "Escolha um ou mais PDFs para a pre-visualizacao",
+                obter_valor("ultima_pasta_entrada") or "", "PDF (*.pdf)",
+            )
+            if not arquivos:
+                return
+
+        self.salvar_configuracao_posicionamento()
+        configuracao = dict(obter_valor("assinatura") or {})
+        dialogo = PreviaTermoDialog(arquivos, configuracao, self)
+        if dialogo.exec() != QDialog.DialogCode.Accepted:
+            return
+
+        desloc_x, desloc_y, largura, altura = dialogo.resultado()
+        self.sb_desloc_x.setValue(desloc_x)
+        self.sb_desloc_y.setValue(desloc_y)
+        definir_valor("assinatura", {
+            **(obter_valor("assinatura") or {}),
+            "largura": largura,
+            "altura": altura,
+        })
+        self.salvar_configuracao_posicionamento()
+        self.log.append(
+            f"\nPosicao por termo ajustada: deslocamento horizontal {desloc_x}, "
+            f"vertical {desloc_y}; tamanho {largura} x {altura} pontos."
+        )
+
+    def avisar_validade_ultimo_certificado(self):
+        """Ao abrir: avisa no registro se o ultimo certificado usado vence logo."""
+        ultimo = obter_valor("ultimo_certificado") or ""
+        if not ultimo or sys.platform != "win32":
+            return
+        try:
+            certificados = listar_certificados_windows()
+        except Exception:
+            return
+        for cert in certificados:
+            if cert.get("thumbprint") != ultimo:
+                continue
+            dias = _dias_restantes(cert)
+            if dias is None or dias > DIAS_AVISO_VENCIMENTO:
+                return
+            if dias < 0:
+                texto = f"o certificado usado por ultimo ({cert.get('label')}) venceu em {cert.get('not_after')}."
+            else:
+                quando = "hoje" if dias == 0 else f"em {dias} dia(s)"
+                texto = (
+                    f"o certificado usado por ultimo ({cert.get('label')}) vence {quando} "
+                    f"({cert.get('not_after')}). Providencie a renovacao."
+                )
+            self.log.append(f"Atencao: {texto}")
+            return
 
     def mostrar_sobre(self):
         mensagem = QMessageBox(self)
@@ -958,6 +1153,7 @@ class Janela(QWidget):
         self.sb_desloc_y.setEnabled(usar_termo)
         for botao in self._botoes_deslocamento:
             botao.setEnabled(usar_termo)
+        self.botao_previa_termo.setEnabled(usar_termo)
 
     def salvar_configuracao_posicionamento(self):
         assinatura = obter_valor("assinatura") or {}
@@ -982,6 +1178,7 @@ class Janela(QWidget):
         definir_valor("local_assinatura", self.txt_local.text().strip() or "Brasil")
         definir_valor("url_carimbo_tempo", self.txt_tsa.text().strip())
         definir_valor("padrao_assinatura", self.cb_padrao.currentData())
+        definir_valor("ltv_ativo", self.chk_ltv.isChecked())
 
     def validar_termo_antes_do_lote(self):
         if self.cb_modo_posicao.currentIndex() != 1:
@@ -1202,41 +1399,62 @@ class Janela(QWidget):
         self.progresso.setMaximum(total)
         self.progresso.setValue(atual)
 
-    def processamento_concluido(self, resultados):
+    def processamento_concluido(self, resultados, info=None):
         self.desbloquear_controles()
+
+        sucessos = sum(1 for r in resultados if r.get("status") == "SUCESSO")
+        erros = sum(1 for r in resultados if r.get("status") == "ERRO")
 
         mensagem = QMessageBox(self)
         mensagem.setWindowTitle("Concluido")
+        mensagem.setIcon(
+            QMessageBox.Icon.Warning if erros else QMessageBox.Icon.Information
+        )
         mensagem.setText("O processamento em lote foi finalizado.")
-        mensagem.setInformativeText("Deseja abrir a pasta de destino?")
-        chk_relatorio = QCheckBox("Deseja salvar o Relatório final?")
-        chk_relatorio.setChecked(False)
+        mensagem.setInformativeText(
+            f"Assinados: {sucessos}   Com erro: {erros}\n\nDeseja abrir a pasta de destino?"
+        )
+        chk_relatorio = QCheckBox("Salvar o relatorio do lote (PDF) na pasta de destino")
+        chk_relatorio.setChecked(bool(obter_valor("salvar_relatorio", True)))
         mensagem.setCheckBox(chk_relatorio)
         botao_abrir = mensagem.addButton("Abrir Pasta", QMessageBox.ButtonRole.AcceptRole)
+        botao_relatorio = mensagem.addButton("Abrir Relatorio", QMessageBox.ButtonRole.ActionRole)
         mensagem.addButton("Fechar", QMessageBox.ButtonRole.RejectRole)
         mensagem.exec()
 
-        if chk_relatorio.isChecked():
+        clicado = mensagem.clickedButton()
+        definir_valor("salvar_relatorio", chk_relatorio.isChecked())
+        arquivo_relatorio = None
+        if chk_relatorio.isChecked() or clicado == botao_relatorio:
             try:
                 arquivo_relatorio = gerar_relatorio(
                     self.ultima_pasta_saida,
                     resultados,
+                    info,
                 )
                 self.log.append(
-                    f"\nRelatorio final gerado:\n{arquivo_relatorio}\n"
+                    f"\nRelatorio do lote gerado:\n{arquivo_relatorio}\n"
                 )
             except Exception as erro:
                 QMessageBox.warning(
                     self,
-                    "Relatorio final",
-                    f"Nao foi possivel salvar o relatorio final.\n{erro}",
+                    "Relatorio do lote",
+                    f"Nao foi possivel salvar o relatorio do lote.\n{erro}",
                 )
 
-        if mensagem.clickedButton() == botao_abrir:
+        alvo = None
+        if clicado == botao_abrir:
+            alvo = self.ultima_pasta_saida
+        elif clicado == botao_relatorio and arquivo_relatorio:
+            alvo = arquivo_relatorio
+        if alvo:
             try:
-                os.startfile(self.ultima_pasta_saida)
+                os.startfile(alvo)
             except Exception:
                 pass
+
+        # Arquivos que chegaram pelo menu durante o lote ficam na fila e
+        # sao abertos agora (o receptor confere a fila periodicamente).
 
     def processamento_erro(self, erro):
         self.desbloquear_controles()
@@ -1287,6 +1505,8 @@ class Janela(QWidget):
             self.cb_posicao_termo,
             self.sb_desloc_x,
             self.sb_desloc_y,
+            self.chk_ltv,
+            self.botao_previa_termo,
             *self._botoes_deslocamento,
         ):
             campo.setEnabled(ativo)
@@ -1328,11 +1548,25 @@ class Janela(QWidget):
         super().closeEvent(evento)
 
 
-if __name__ == "__main__":
+def main():
     app = QApplication(sys.argv)
     splash = SplashDialog()
     janela = splash.executar(Janela)
     janela.show()
+
+    # Arquivos recebidos pelo menu do botao direito (fila) ou pela linha de
+    # comando ("Abrir com", arrastar sobre o atalho).
+    receptor = ReceptorPedidos(pode_receber=janela.pode_receber_pedidos, parent=janela)
+    receptor.pedidos.connect(janela.receber_pedidos)
+    acao, caminhos = fila_arquivos.interpretar_argumentos(sys.argv[1:])
+    if caminhos:
+        QTimer.singleShot(300, lambda: janela.receber_pedidos({acao: caminhos}))
+
+    QTimer.singleShot(1500, janela.avisar_validade_ultimo_certificado)
     # Verifica atualizacoes em segundo plano, sem atrasar a abertura.
     QTimer.singleShot(3000, janela.verificar_atualizacoes)
     sys.exit(app.exec())
+
+
+if __name__ == "__main__":
+    main()

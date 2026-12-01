@@ -17,57 +17,125 @@ from window_state import (
 )
 
 
+def pil_para_qpixmap(imagem):
+    """Converte uma imagem PIL em QPixmap."""
+    import io
+
+    dados = io.BytesIO()
+    imagem.save(dados, format="PNG")
+    pixmap = QPixmap()
+    pixmap.loadFromData(dados.getvalue(), "PNG")
+    return pixmap
+
+
+def pixmap_do_carimbo_atual():
+    """Previa do carimbo selecionado (com dados de exemplo), ou None."""
+    try:
+        from seletor_carimbo import imagem_previa_carimbo
+
+        config = carregar_config()
+        return pil_para_qpixmap(imagem_previa_carimbo(config.get("carimbo_selecionado")))
+    except Exception:
+        return None
+
+
 class BoxAssinaturaWidget(QFrame):
     """
-    Representação visual da assinatura (retângulo arrastável).
+    Representacao da assinatura na pagina: mostra o carimbo, pode ser
+    arrastada e redimensionada pelo canto inferior direito (mantendo a
+    proporcao do carimbo).
     """
     posicao_alterada = pyqtSignal(int, int)
+    tamanho_alterado = pyqtSignal(int, int)
+
+    TAMANHO_ALCA = 14
+    LARGURA_MINIMA = 30
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.drag_start = QPoint()
+        self._redimensionando = False
+        self.redimensionavel = True
+        self.proporcao = 2.5
+        self.pixmap = None
+        self.setMouseTracking(True)
         self.setCursor(Qt.CursorShape.SizeAllCursor)
-        self.setStyleSheet("""
-            QFrame {
-                border: 2px dashed #00b4d8;
-                background-color: rgba(0, 180, 216, 30);
-                border-radius: 4px;
-            }
-        """)
+        self.setStyleSheet("QFrame { background: transparent; border: none; }")
+
+    def definir_imagem(self, pixmap):
+        self.pixmap = pixmap if pixmap is not None and not pixmap.isNull() else None
+        self.update()
+
+    def _na_alca(self, pos):
+        return (
+            self.redimensionavel
+            and pos.x() >= self.width() - self.TAMANHO_ALCA
+            and pos.y() >= self.height() - self.TAMANHO_ALCA
+        )
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
+            self._redimensionando = self._na_alca(event.pos())
             self.drag_start = event.pos()
             event.accept()
 
+    def mouseReleaseEvent(self, event):
+        self._redimensionando = False
+        super().mouseReleaseEvent(event)
+
     def mouseMoveEvent(self, event):
-        if event.buttons() & Qt.MouseButton.LeftButton:
-            nova_pos = self.mapToParent(event.pos() - self.drag_start)
-            
-            # Limitar dentro do widget pai (a página)
-            parent_rect = self.parentWidget().rect()
-            x = max(0, min(nova_pos.x(), parent_rect.width() - self.width()))
-            y = max(0, min(nova_pos.y(), parent_rect.height() - self.height()))
-            
-            self.move(x, y)
-            self.posicao_alterada.emit(x, y)
+        if not event.buttons() & Qt.MouseButton.LeftButton:
+            self.setCursor(
+                Qt.CursorShape.SizeFDiagCursor if self._na_alca(event.pos())
+                else Qt.CursorShape.SizeAllCursor
+            )
+            return
+
+        parent_rect = self.parentWidget().rect()
+        if self._redimensionando:
+            largura_max = min(
+                parent_rect.width() - self.x(),
+                int((parent_rect.height() - self.y()) * self.proporcao),
+            )
+            largura = max(self.LARGURA_MINIMA, min(event.pos().x(), largura_max))
+            altura = max(1, round(largura / max(self.proporcao, 0.01)))
+            self.resize(largura, altura)
+            self.tamanho_alterado.emit(largura, altura)
             event.accept()
+            return
+
+        nova_pos = self.mapToParent(event.pos() - self.drag_start)
+        x = max(0, min(nova_pos.x(), parent_rect.width() - self.width()))
+        y = max(0, min(nova_pos.y(), parent_rect.height() - self.height()))
+        self.move(x, y)
+        self.posicao_alterada.emit(x, y)
+        event.accept()
 
     def paintEvent(self, event):
-        super().paintEvent(event)
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        
-        # Desenha texto descritivo no centro da assinatura
-        painter.setPen(QColor("#0096c7"))
-        painter.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
-        text = "Área da Assinatura"
-        
-        # Desenha as coordenadas
-        coords = f"{self.width()}x{self.height()} px"
-        
-        rect = self.rect()
-        painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, f"{text}\n{coords}")
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        rect = self.rect().adjusted(0, 0, -1, -1)
+
+        if self.pixmap is not None:
+            painter.fillRect(rect, QColor(255, 255, 255, 140))
+            painter.drawPixmap(rect, self.pixmap)
+        else:
+            painter.fillRect(rect, QColor(0, 180, 216, 30))
+            painter.setPen(QColor("#0096c7"))
+            painter.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
+            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, "Area da Assinatura")
+
+        caneta = QPen(QColor("#0284c7"), 1.5, Qt.PenStyle.DashLine)
+        painter.setPen(caneta)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawRect(rect)
+
+        if self.redimensionavel:
+            alca = self.TAMANHO_ALCA - 4
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor("#0284c7"))
+            painter.drawRect(self.width() - alca - 1, self.height() - alca - 1, alca, alca)
 
 
 class PaginaVirtualWidget(QWidget):
@@ -82,6 +150,9 @@ class PaginaVirtualWidget(QWidget):
         self.pdf_height = 842.0
         self.scale = 1.0
         self.page_pixmap = None
+        # Retangulos (em pontos do PDF, origem no canto superior esquerdo)
+        # destacados na pagina: o termo encontrado.
+        self.destaques = []
         self.box_assinatura = BoxAssinaturaWidget(self)
         
         # Estilização da página virtual (efeito de folha de papel)
@@ -139,6 +210,15 @@ class PaginaVirtualWidget(QWidget):
                 self.page_pixmap
             )
 
+        for indice, (x0, y0, x1, y1) in enumerate(self.destaques):
+            cor = QColor(250, 204, 21, 140 if indice == 0 else 60)
+            painter.setPen(QPen(QColor("#ca8a04"), 1))
+            painter.setBrush(QBrush(cor))
+            painter.drawRect(
+                int(x0 * self.scale), int(y0 * self.scale),
+                max(2, int((x1 - x0) * self.scale)), max(2, int((y1 - y0) * self.scale)),
+            )
+
 
 class EditorAssinaturaDialog(QDialog):
     """
@@ -167,8 +247,14 @@ class EditorAssinaturaDialog(QDialog):
         # Carrega configuração existente
         self.carregar_configuracao()
         
+        # Mostra o carimbo selecionado dentro da area da assinatura.
+        box = self.virtual_page.box_assinatura
+        box.definir_imagem(pixmap_do_carimbo_atual())
+        box.proporcao = self.proporcao_assinatura
+
         # Conecta eventos de ajuste
-        self.virtual_page.box_assinatura.posicao_alterada.connect(self.ao_arrastar_assinatura)
+        box.posicao_alterada.connect(self.ao_arrastar_assinatura)
+        box.tamanho_alterado.connect(self.ao_redimensionar_assinatura)
         
     def init_ui(self):
         main_layout = QHBoxLayout(self)
@@ -360,7 +446,12 @@ class EditorAssinaturaDialog(QDialog):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(4)
 
-        spinbox.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
+        # Com folha de estilo, um QSpinBox com NoButtons fica com o campo de
+        # texto com 1px de largura (o valor nao aparece). As setas continuam
+        # existindo, com largura zero; os botoes ao lado fazem esse papel.
+        spinbox.setStyleSheet(
+            "QSpinBox::up-button, QSpinBox::down-button { width: 0px; border: none; }"
+        )
         layout.addWidget(spinbox, 1)
 
         botoes = QVBoxLayout()
@@ -526,6 +617,15 @@ class EditorAssinaturaDialog(QDialog):
     def ao_alterar_spinbox(self):
         self.atualizar_box_na_tela()
 
+    def ao_redimensionar_assinatura(self, largura_tela, _altura_tela):
+        """Canto da assinatura arrastado: o canto superior esquerdo fica parado."""
+        scale = self.virtual_page.scale or 1
+        topo = self.sb_y.value() + self.sb_h.value()
+        largura = max(self.sb_w.minimum(), min(round(largura_tela / scale), self.sb_w.maximum()))
+        self.sb_w.setValue(largura)  # a altura acompanha a proporcao
+        self.definir_valor_sem_sinal(self.sb_y, max(0, topo - self.sb_h.value()))
+        self.atualizar_box_na_tela()
+
     @staticmethod
     def _proporcao_do_carimbo():
         try:
@@ -539,6 +639,8 @@ class EditorAssinaturaDialog(QDialog):
     def atualizar_proporcao_atual(self):
         altura = max(1, self.sb_h.value())
         self.proporcao_assinatura = self.sb_w.value() / altura
+        if hasattr(self, "virtual_page"):
+            self.virtual_page.box_assinatura.proporcao = self.proporcao_assinatura
 
     def definir_valor_sem_sinal(self, spinbox, valor):
         bloqueado = spinbox.blockSignals(True)
@@ -605,3 +707,275 @@ class EditorAssinaturaDialog(QDialog):
         )
         salvar_estado_janela(self)
         self.accept()
+
+
+LIMITES_DESLOCAMENTO = (-99, 999)
+
+
+class PreviaTermoDialog(QDialog):
+    """
+    Pre-visualizacao do modo "Por termo no documento": mostra, em cada PDF,
+    onde o termo foi encontrado (destacado em amarelo) e onde o carimbo vai
+    ficar. O carimbo pode ser arrastado (ajusta o deslocamento) e
+    redimensionado (ajusta a largura).
+    """
+
+    def __init__(self, arquivos, configuracao, parent=None):
+        super().__init__(parent)
+        from assinatura import ajustar_caixa_a_proporcao, _carimbo_e_modelo, proporcao_carimbo
+
+        self.arquivos = [str(a) for a in arquivos]
+        self.indice = 0
+        self.configuracao = dict(configuracao, modo="termo")
+        try:
+            carimbo, modelo = _carimbo_e_modelo(carregar_config())
+            self.proporcao = proporcao_carimbo(carimbo, modelo)
+        except Exception:
+            self.proporcao = 2.5
+        self.configuracao = ajustar_caixa_a_proporcao(self.configuracao, self.proporcao)
+        self.deslocamento_x = int(self.configuracao.get("deslocamento_x", 0) or 0)
+        self.deslocamento_y = int(self.configuracao.get("deslocamento_y", 8) or 0)
+        self.largura = float(self.configuracao["largura"])
+        self._base = None  # posicao do carimbo sem deslocamento (pontos, topo-esquerda)
+        self._pagina_h = 842.0
+
+        self.setWindowTitle("Pre-visualizar posicao por termo")
+        configurar_janela_com_estado(self, "previa_termo", 900, 680)
+        self.setStyleSheet("QDialog { background-color: #eef2f7; }")
+        self._montar_tela()
+
+        box = self.virtual_page.box_assinatura
+        box.proporcao = self.proporcao
+        box.definir_imagem(pixmap_do_carimbo_atual())
+        box.posicao_alterada.connect(self._ao_arrastar)
+        box.tamanho_alterado.connect(self._ao_redimensionar)
+        self._carregar_arquivo()
+
+    # ---- Tela -------------------------------------------------------------
+
+    def _montar_tela(self):
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(15, 15, 15, 15)
+        layout.setSpacing(15)
+
+        self.visualizador = QWidget(self)
+        vis = QVBoxLayout(self.visualizador)
+        vis.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.virtual_page = PaginaVirtualWidget(self.visualizador)
+        vis.addWidget(self.virtual_page)
+        layout.addWidget(self.visualizador, 3)
+
+        painel = QWidget(self)
+        painel.setFixedWidth(270)
+        painel.setStyleSheet(
+            "QWidget { background-color: #f6f8fb; color: #172033; border-radius: 8px; }"
+            "QLabel { background: transparent; font-family: 'Segoe UI'; font-size: 12px; }"
+            "QPushButton { background-color: #2563eb; color: #ffffff; border: none; "
+            "border-radius: 5px; padding: 8px 12px; font-weight: bold; }"
+            "QPushButton:hover { background-color: #1d4ed8; }"
+            "QPushButton:disabled { background-color: #e5e7eb; color: #94a3b8; }"
+            "QPushButton#btnCancel, QPushButton#btnSecondary { background-color: #e5e7eb; color: #111827; }"
+        )
+        controles = QVBoxLayout(painel)
+        controles.setContentsMargins(15, 15, 15, 15)
+        controles.setSpacing(10)
+
+        titulo = QLabel("Posicao por termo", painel)
+        titulo.setStyleSheet("font-size: 14px; font-weight: bold; color: #0f172a;")
+        controles.addWidget(titulo)
+
+        termo = (self.configuracao.get("termo") or "").strip()
+        lbl_termo = QLabel(f"<b>Termo:</b> {termo}", painel)
+        lbl_termo.setWordWrap(True)
+        controles.addWidget(lbl_termo)
+
+        navegacao = QHBoxLayout()
+        self.btn_anterior = QPushButton("<", painel)
+        self.btn_anterior.setObjectName("btnSecondary")
+        self.btn_anterior.setFixedWidth(40)
+        self.btn_anterior.setToolTip("PDF anterior")
+        self.btn_anterior.clicked.connect(lambda: self._ir_para(self.indice - 1))
+        self.lbl_contador = QLabel("", painel)
+        self.lbl_contador.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.btn_proximo = QPushButton(">", painel)
+        self.btn_proximo.setObjectName("btnSecondary")
+        self.btn_proximo.setFixedWidth(40)
+        self.btn_proximo.setToolTip("Proximo PDF")
+        self.btn_proximo.clicked.connect(lambda: self._ir_para(self.indice + 1))
+        navegacao.addWidget(self.btn_anterior)
+        navegacao.addWidget(self.lbl_contador, 1)
+        navegacao.addWidget(self.btn_proximo)
+        controles.addLayout(navegacao)
+
+        self.lbl_arquivo = QLabel("", painel)
+        self.lbl_arquivo.setWordWrap(True)
+        controles.addWidget(self.lbl_arquivo)
+
+        self.lbl_situacao = QLabel("", painel)
+        self.lbl_situacao.setWordWrap(True)
+        controles.addWidget(self.lbl_situacao)
+
+        self.lbl_valores = QLabel("", painel)
+        self.lbl_valores.setWordWrap(True)
+        controles.addWidget(self.lbl_valores)
+
+        dica = QLabel(
+            "Arraste o carimbo para ajustar o deslocamento em relacao ao termo. "
+            "Arraste o canto inferior direito para mudar o tamanho.\n\n"
+            "O mesmo ajuste vale para todos os PDFs do lote.",
+            painel,
+        )
+        dica.setWordWrap(True)
+        dica.setStyleSheet("color: #475569;")
+        controles.addWidget(dica)
+        controles.addStretch()
+
+        btn_zerar = QPushButton("Voltar a posicao padrao", painel)
+        btn_zerar.setObjectName("btnSecondary")
+        btn_zerar.setToolTip("Coloca o carimbo logo junto ao termo (deslocamento 0 e 8).")
+        btn_zerar.clicked.connect(self._zerar)
+        controles.addWidget(btn_zerar)
+
+        self.btn_maximizar = criar_botao_maximizar(self)
+        controles.addWidget(self.btn_maximizar)
+
+        btn_usar = QPushButton("Usar esta posicao", painel)
+        btn_usar.clicked.connect(self.accept)
+        controles.addWidget(btn_usar)
+
+        btn_cancelar = QPushButton("Cancelar", painel)
+        btn_cancelar.setObjectName("btnCancel")
+        btn_cancelar.clicked.connect(self.reject)
+        controles.addWidget(btn_cancelar)
+
+        layout.addWidget(painel, 1)
+
+    # ---- Dados ------------------------------------------------------------
+
+    @property
+    def altura(self):
+        return self.largura / max(self.proporcao, 0.01)
+
+    def _ir_para(self, indice):
+        if 0 <= indice < len(self.arquivos):
+            self.indice = indice
+            self._carregar_arquivo()
+
+    def _carregar_arquivo(self):
+        from assinatura import ErroAssinatura, localizar_posicao_por_termo
+
+        caminho = self.arquivos[self.indice]
+        self.lbl_contador.setText(f"{self.indice + 1} de {len(self.arquivos)}")
+        self.btn_anterior.setEnabled(self.indice > 0)
+        self.btn_proximo.setEnabled(self.indice < len(self.arquivos) - 1)
+        self.lbl_arquivo.setText(f"<b>Arquivo:</b> {Path(caminho).name}")
+
+        config = dict(self.configuracao, largura=self.largura, altura=self.altura,
+                      deslocamento_x=0, deslocamento_y=0)
+        self._base = None
+        pagina = 1
+        posicao = None
+        try:
+            posicao = localizar_posicao_por_termo(caminho, config)
+            pagina = posicao["pagina"]
+        except ErroAssinatura as erro:
+            self.lbl_situacao.setText(f"<span style='color:#b91c1c'><b>{erro}</b></span>")
+        except Exception as erro:
+            self.lbl_situacao.setText(f"<span style='color:#b91c1c'>Erro ao abrir o PDF: {erro}</span>")
+        else:
+            self.lbl_situacao.setText(
+                f"<span style='color:#15803d'><b>Termo encontrado na pagina {pagina}.</b></span>"
+            )
+
+        try:
+            with fitz.open(caminho) as doc:
+                page = doc[max(0, min(pagina - 1, len(doc) - 1))]
+                self._pagina_h = page.rect.height
+                self.virtual_page.set_pdf_size(page.rect.width, page.rect.height)
+                pix = page.get_pixmap(matrix=fitz.Matrix(2, 2), alpha=False)
+                qpixmap = QPixmap()
+                qpixmap.loadFromData(pix.tobytes("png"), "PNG")
+                self.virtual_page.set_page_pixmap(qpixmap)
+                termo = (self.configuracao.get("termo") or "").strip()
+                self.virtual_page.destaques = [
+                    (r.x0, r.y0, r.x1, r.y1) for r in page.search_for(termo)
+                ] if termo else []
+                if posicao is not None:
+                    # Base = canto superior esquerdo do carimbo sem deslocamento.
+                    y_topo = page.rect.height - posicao["y"] - self.altura
+                    self._base = (posicao["x"], y_topo)
+        except Exception:
+            self.virtual_page.set_page_pixmap(None)
+
+        self.virtual_page.box_assinatura.setVisible(self._base is not None)
+        self._posicionar_box()
+
+    def _posicionar_box(self):
+        self._atualizar_valores()
+        if self._base is None:
+            return
+        scale = self.virtual_page.scale
+        box = self.virtual_page.box_assinatura
+        largura = max(1, int(self.largura * scale))
+        altura = max(1, int(self.altura * scale))
+        x = int((self._base[0] + self.deslocamento_x) * scale)
+        y = int((self._base[1] + self.deslocamento_y) * scale)
+        x = max(0, min(x, self.virtual_page.width() - largura))
+        y = max(0, min(y, self.virtual_page.height() - altura))
+        bloqueado = box.blockSignals(True)
+        box.setGeometry(x, y, largura, altura)
+        box.blockSignals(bloqueado)
+
+    def _atualizar_valores(self):
+        self.lbl_valores.setText(
+            f"<b>Deslocamento:</b> horizontal {self.deslocamento_x}, "
+            f"vertical {self.deslocamento_y}<br>"
+            f"<b>Tamanho:</b> {round(self.largura)} x {round(self.altura)} pontos"
+        )
+
+    @staticmethod
+    def _limitar(valor):
+        minimo, maximo = LIMITES_DESLOCAMENTO
+        return max(minimo, min(maximo, int(round(valor))))
+
+    def _ao_arrastar(self, x_tela, y_tela):
+        if self._base is None:
+            return
+        scale = self.virtual_page.scale or 1
+        self.deslocamento_x = self._limitar(x_tela / scale - self._base[0])
+        self.deslocamento_y = self._limitar(y_tela / scale - self._base[1])
+        self._atualizar_valores()
+
+    def _ao_redimensionar(self, largura_tela, _altura_tela):
+        scale = self.virtual_page.scale or 1
+        self.largura = max(10.0, min(1000.0, largura_tela / scale))
+        self._atualizar_valores()
+
+    def _zerar(self):
+        self.deslocamento_x, self.deslocamento_y = 0, 8
+        self._posicionar_box()
+
+    def resultado(self):
+        """(deslocamento_x, deslocamento_y, largura, altura) escolhidos."""
+        return (
+            self.deslocamento_x,
+            self.deslocamento_y,
+            int(round(self.largura)),
+            int(round(self.altura)),
+        )
+
+    # ---- Janela -----------------------------------------------------------
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.virtual_page.ajustar_escala()
+        self._posicionar_box()
+        atualizar_texto_botao(self)
+
+    def accept(self):
+        salvar_estado_janela(self)
+        super().accept()
+
+    def reject(self):
+        salvar_estado_janela(self)
+        super().reject()

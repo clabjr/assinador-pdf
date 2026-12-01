@@ -35,7 +35,7 @@ echo ---- Testes ---- >> "%LOG%"
 "%PY%" -m pytest -q tests >> "%LOG%" 2>&1
 if errorlevel 1 goto :falha
 
-for %%S in (interface.spec desinstalador.spec instalador.spec) do (
+for %%S in (interface.spec lancador.spec desinstalador.spec instalador.spec) do (
     echo ---- PyInstaller %%S ---- >> "%LOG%"
     "%PY%" -m PyInstaller --noconfirm --clean %%S >> "%LOG%" 2>&1
     if errorlevel 1 goto :falha

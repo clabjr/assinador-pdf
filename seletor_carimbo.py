@@ -546,6 +546,19 @@ def _desenhar_campos_preview(imagem, campos):
     return desenhar_textos_fixos(imagem, normalizar_textos_fixos(bloco))
 
 
+def imagem_previa_carimbo(carimbo):
+    """
+    Imagem (PIL, RGBA) do carimbo com dados de exemplo, usada para mostrar
+    na pagina onde a assinatura vai ficar.
+    """
+    carimbo = carimbo or {}
+    if carimbo.get("tipo") == "personalizado":
+        with Image.open(carimbo.get("caminho")) as original:
+            imagem = original.convert("RGBA")
+        return _desenhar_campos_preview(imagem, carimbo.get("campos", []))
+    return _imagem_modelo_interno(int(carimbo.get("modelo", 1) or 1)).convert("RGBA")
+
+
 def _compor_previa_em_pagina(imagem):
     base = imagem.convert("RGBA")
     pagina_w, pagina_h = 900, 1260

@@ -25,6 +25,7 @@ config.json
 *_assinado_*.pdf
 *.parcial
 relatorio_assinatura_*.csv
+relatorio_assinatura_*.pdf
 
 # Editor/Sistema
 .idea/

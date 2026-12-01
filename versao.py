@@ -1,6 +1,6 @@
 """Versao do Assinador PDF - fonte unica usada pelo app, instalador e build."""
 
-VERSAO = "2.0.0"
+VERSAO = "2.1.0"
 NOME_APP = "Assinador PDF - CBJ Signer"
 DESENVOLVEDOR = "Claudio Bonfim Junior"
 

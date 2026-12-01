@@ -111,6 +111,17 @@ def _sha256_publicado(arquivo, arquivos, abrir, timeout):
     return ""
 
 
+def _texto_simples(markdown):
+    """Notas da versao sem a marcacao Markdown (para mostrar na janela)."""
+    linhas = []
+    for linha in markdown.strip().splitlines():
+        linha = re.sub(r"^#+\s*", "", linha)
+        linha = re.sub(r"\*\*(.+?)\*\*", r"\1", linha)
+        linha = re.sub(r"^\s*[-*]\s+", "- ", linha)
+        linhas.append(linha)
+    return "\n".join(linhas).strip()
+
+
 def buscar_ultima_versao(repositorio, timeout=10, abrir=urllib.request.urlopen):
     """Dados da ultima versao publicada (sem comparar com a instalada)."""
     repositorio = (repositorio or "").strip().strip("/")
@@ -134,7 +145,7 @@ def buscar_ultima_versao(repositorio, timeout=10, abrir=urllib.request.urlopen):
 
     return Atualizacao(
         versao=versao.lstrip("vV"),
-        notas=(dados.get("body") or "").strip(),
+        notas=_texto_simples(dados.get("body") or ""),
         pagina=dados.get("html_url") or f"https://github.com/{repositorio}/releases",
         url_instalador=url,
         nome_arquivo=instalador.get("name") or "Instalador.exe",

@@ -149,6 +149,28 @@ def _abrir_store_pessoal():
     return store
 
 
+def certificados_do_repositorio(nome_repositorio):
+    """
+    Certificados (DER) de um repositorio do usuario no Windows, por exemplo
+    "ROOT" (autoridades raiz confiaveis) ou "CA" (intermediarias).
+    """
+    store = _crypt32.CertOpenSystemStoreW(0, nome_repositorio)
+    if not store:
+        return []
+
+    certificados = []
+    contexto = None
+    try:
+        while True:
+            contexto = _crypt32.CertEnumCertificatesInStore(store, contexto)
+            if not contexto:
+                break
+            certificados.append(_der_do_contexto(contexto))
+    finally:
+        _crypt32.CertCloseStore(store, CERT_STORE_CLOSE_FORCE_FLAG)
+    return certificados
+
+
 def _der_do_contexto(cert_ctx_handle):
     contexto = ctypes.cast(
         cert_ctx_handle,

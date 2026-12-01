@@ -8,6 +8,9 @@ import pytest
 
 # A configuracao do usuario nunca deve ser tocada pelos testes.
 os.environ["APPDATA"] = tempfile.mkdtemp(prefix="assinador_testes_")
+os.environ["LOCALAPPDATA"] = tempfile.mkdtemp(prefix="assinador_testes_local_")
+# Janelas de teste sem abrir nada na tela (tambem no servidor do GitHub).
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import fitz  # noqa: E402
