@@ -55,6 +55,8 @@ CONFIG_PADRAO = {
     "ltv_limite_kb": 300,
     "salvar_relatorio": True,
     "verificacao_online": True,
+    # Animacoes da interface (esmaecimentos, brilho dos botoes etc.).
+    "animacoes": True,
     "verificar_atualizacoes": True,
     "versao_ignorada": "",
     "repositorio_atualizacao": "",

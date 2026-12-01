@@ -1,4 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
+import os
 import sys
 
 sys.path.insert(0, SPECPATH)
@@ -56,9 +57,45 @@ a.binaries = _sem_layout_pymupdf(a.binaries)
 
 pyz = PYZ(a.pure)
 
+
+def _tela_de_abertura():
+    """
+    Imagem mostrada pelo proprio executavel enquanto ele descompacta (antes
+    de o Python iniciar). E a mesma tela de abertura do programa, gerada
+    agora para sempre mostrar a versao atual. Sem Tcl/Tk, segue sem ela.
+    """
+    try:
+        from PyInstaller.utils.hooks.tcl_tk import tcltk_info
+
+        if not tcltk_info.available:
+            print('Tela de abertura do executavel desativada: Tcl/Tk indisponivel')
+            return None
+        os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+        import splash as tela
+
+        imagem = os.path.join(SPECPATH, 'build', 'tela_abertura.png')
+        os.makedirs(os.path.dirname(imagem), exist_ok=True)
+        tela.gerar_imagem_estatica(imagem)
+        return Splash(
+            imagem,
+            binaries=a.binaries,
+            datas=a.datas,
+            text_pos=None,
+            minify_script=True,
+            always_on_top=True,
+        )
+    except Exception as erro:  # nunca impedir a geracao do executavel
+        print('Tela de abertura do executavel desativada:', erro)
+        return None
+
+
+abertura = _tela_de_abertura()
+extras = [abertura, abertura.binaries] if abertura is not None else []
+
 exe = EXE(
     pyz,
     a.scripts,
+    *extras,
     a.binaries,
     a.datas,
     [],

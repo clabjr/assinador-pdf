@@ -22,6 +22,7 @@ from PyQt6.QtWidgets import (
 )
 
 import verificador
+from animacoes import SobreposicaoSoltar
 from config_manager import definir_valor, obter_valor
 from window_state import (
     atualizar_texto_botao,
@@ -294,14 +295,29 @@ class VerificarAssinaturasDialog(QDialog):
 
     # ---- Arrastar e soltar -------------------------------------------------
 
+    @property
+    def sobreposicao_soltar(self):
+        if getattr(self, "_sobreposicao_soltar", None) is None:
+            self._sobreposicao_soltar = SobreposicaoSoltar(
+                self, "Solte os PDFs aqui", "As assinaturas serão verificadas em seguida"
+            )
+        return self._sobreposicao_soltar
+
     def dragEnterEvent(self, evento):
         if evento.mimeData().hasUrls():
             evento.acceptProposedAction()
+            self.sobreposicao_soltar.mostrar()
 
     def dragMoveEvent(self, evento):
-        self.dragEnterEvent(evento)
+        if evento.mimeData().hasUrls():
+            evento.acceptProposedAction()
+
+    def dragLeaveEvent(self, evento):
+        self.sobreposicao_soltar.esconder()
+        super().dragLeaveEvent(evento)
 
     def dropEvent(self, evento):
+        self.sobreposicao_soltar.esconder()
         caminhos = [u.toLocalFile() for u in evento.mimeData().urls() if u.isLocalFile()]
         evento.acceptProposedAction()
         self.adicionar(caminhos)

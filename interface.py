@@ -1,6 +1,5 @@
 import os
 import sys
-import time
 import traceback
 from datetime import datetime
 from pathlib import Path
@@ -32,7 +31,7 @@ from PyQt6.QtWidgets import (
     QCheckBox,
 )
 from PyQt6.QtCore import QThread, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QColor, QIcon, QPixmap
+from PyQt6.QtGui import QColor, QIcon
 
 from config_manager import carregar_config, definir_valor, obter_valor
 from editor_assinatura import EditorAssinaturaDialog, PreviaTermoDialog
@@ -54,7 +53,8 @@ from window_state import (
 
 from versao import DESENVOLVEDOR, NOME_APP as NOME_SOFTWARE, VERSAO as VERSAO_SOFTWARE
 import atualizador
-TEMPO_SPLASH_SEGUNDOS = 1  # tempo minimo; a tela fecha assim que o app carrega
+from animacoes import AnimadorGlobal, SobreposicaoSoltar, animar_progresso, animacoes_ativas, aparecer
+from splash import TelaAbertura
 
 
 QSS_DARK = """
@@ -304,75 +304,6 @@ class SelecionarCertificadoDialog(QDialog):
     def reject(self):
         salvar_estado_janela(self)
         super().reject()
-
-
-class SplashDialog(QDialog):
-    def __init__(self):
-        super().__init__()
-        self.setWindowTitle(NOME_SOFTWARE)
-        self.setWindowFlags(
-            Qt.WindowType.FramelessWindowHint
-            | Qt.WindowType.Dialog
-            | Qt.WindowType.WindowStaysOnTopHint
-        )
-        self.setModal(True)
-        self.setFixedSize(420, 430)
-        self.setStyleSheet(
-            "QDialog { background-color: #eef2f7; border: 1px solid #cbd5e1; }"
-            "QLabel { color: #0f172a; font-family: 'Segoe UI'; }"
-            "QProgressBar { border: 1px solid #cbd5e1; border-radius: 6px; "
-            "text-align: center; background-color: #ffffff; min-height: 20px; }"
-            "QProgressBar::chunk { background-color: #2563eb; border-radius: 5px; }"
-        )
-
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(25, 25, 25, 25)
-        layout.setSpacing(12)
-
-        self.logo = QLabel(self)
-        self.logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        pixmap = QPixmap(str(Path(__file__).parent / "assets" / "app_icon.png"))
-        self.logo.setPixmap(
-            pixmap.scaled(
-                260,
-                260,
-                Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation,
-            )
-        )
-        layout.addWidget(self.logo, 1)
-
-        self.titulo = QLabel(NOME_SOFTWARE, self)
-        self.titulo.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.titulo.setStyleSheet("font-size: 20px; font-weight: bold;")
-        layout.addWidget(self.titulo)
-
-        self.status = QLabel("Iniciando...", self)
-        self.status.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(self.status)
-
-        self.progresso = QProgressBar(self)
-        self.progresso.setRange(0, TEMPO_SPLASH_SEGUNDOS * 10)
-        self.progresso.setValue(0)
-        layout.addWidget(self.progresso)
-
-    def executar(self, carregar):
-        """Mostra a tela de abertura enquanto `carregar()` monta o app."""
-        self.progresso.setRange(0, 0)  # indicador de atividade
-        self.status.setText("Carregando...")
-        self.show()
-        QApplication.processEvents()
-        inicio = time.monotonic()
-
-        try:
-            resultado = carregar()
-        finally:
-            while time.monotonic() - inicio < TEMPO_SPLASH_SEGUNDOS:
-                QApplication.processEvents()
-                time.sleep(0.02)
-            self.close()
-
-        return resultado
 
 
 def repositorio_atualizacao():
@@ -747,7 +678,23 @@ class Janela(QWidget):
     def _pode_receber_arquivos(self):
         return not (self.worker and self.worker.isRunning())
 
+    @property
+    def sobreposicao_soltar(self):
+        if getattr(self, "_sobreposicao_soltar", None) is None:
+            self._sobreposicao_soltar = SobreposicaoSoltar(self)
+        return self._sobreposicao_soltar
+
     def dragEnterEvent(self, evento):
+        caminhos = self._caminhos_do_evento(evento)
+        if self._pode_receber_arquivos() and any(
+            Path(c).is_dir() or c.lower().endswith(".pdf") for c in caminhos
+        ):
+            evento.acceptProposedAction()
+            self.sobreposicao_soltar.mostrar()
+        else:
+            evento.ignore()
+
+    def dragMoveEvent(self, evento):
         caminhos = self._caminhos_do_evento(evento)
         if self._pode_receber_arquivos() and any(
             Path(c).is_dir() or c.lower().endswith(".pdf") for c in caminhos
@@ -756,10 +703,12 @@ class Janela(QWidget):
         else:
             evento.ignore()
 
-    def dragMoveEvent(self, evento):
-        self.dragEnterEvent(evento)
+    def dragLeaveEvent(self, evento):
+        self.sobreposicao_soltar.esconder()
+        super().dragLeaveEvent(evento)
 
     def dropEvent(self, evento):
+        self.sobreposicao_soltar.esconder()
         if not self._pode_receber_arquivos():
             evento.ignore()
             return
@@ -1397,7 +1346,7 @@ class Janela(QWidget):
 
     def atualizar_progresso(self, atual, total):
         self.progresso.setMaximum(total)
-        self.progresso.setValue(atual)
+        animar_progresso(self.progresso, atual)
 
     def processamento_concluido(self, resultados, info=None):
         self.desbloquear_controles()
@@ -1550,9 +1499,16 @@ class Janela(QWidget):
 
 def main():
     app = QApplication(sys.argv)
-    splash = SplashDialog()
-    janela = splash.executar(Janela)
-    janela.show()
+    AnimadorGlobal(app).instalar(app)
+
+    tela = TelaAbertura(animada=animacoes_ativas())
+    janela = tela.executar([
+        ("Carregando configuracoes...", carregar_config),
+        ("Preparando a janela principal...", Janela),
+    ], fechar=False)
+    # A janela principal surge enquanto a tela de abertura esmaece.
+    aparecer(janela, duracao=320)
+    tela.fechar()
 
     # Arquivos recebidos pelo menu do botao direito (fila) ou pela linha de
     # comando ("Abrir com", arrastar sobre o atalho).
