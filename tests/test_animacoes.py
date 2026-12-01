@@ -109,3 +109,21 @@ def test_animacoes_desligadas(app, monkeypatch):
     janela = QWidget()
     animacoes.aparecer(janela)
     assert janela.isVisible() and janela.windowOpacity() == pytest.approx(1.0)
+
+
+def test_tela_de_abertura_respeita_o_tempo_minimo_e_pode_ser_pulada(app):
+    tela_minima = splash.TEMPO_MINIMO
+    splash.TEMPO_MINIMO = 1.5
+    try:
+        tela = splash.TelaAbertura()
+        inicio = time.monotonic()
+        tela.executar([("Etapa", lambda: None)])
+        assert time.monotonic() - inicio >= 1.4
+
+        tela = splash.TelaAbertura()
+        tela._pular = True  # como se o usuario tivesse clicado
+        inicio = time.monotonic()
+        tela.executar([("Etapa", lambda: None)])
+        assert time.monotonic() - inicio < 1.4
+    finally:
+        splash.TEMPO_MINIMO = tela_minima

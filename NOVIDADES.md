@@ -1,6 +1,4 @@
-## Assinador PDF - CBJ Signer 2.2.0
+## Assinador PDF - CBJ Signer 2.2.1
 
-- **Nova tela de abertura:** cartão animado com o ícone, a versão e uma barra de progresso que mostra cada etapa do carregamento. A tela aparece assim que o programa é aberto, sem o intervalo vazio de antes.
-- **Interface mais animada:** janelas e caixas de diálogo aparecem suavemente, os botões ganham um brilho ao passar o mouse e a barra de progresso do lote desliza a cada arquivo.
-- **Arrastar e soltar:** ao arrastar PDFs ou pastas sobre a janela principal ou sobre "Verificar Assinaturas", um quadro animado mostra onde soltar.
-- As animações podem ser desligadas com `"animacoes": false` no arquivo de configuração.
+- **Tela de abertura:** fica pelo menos 6,5 segundos na tela, para a animação da logo ser vista; a barra de progresso enche aos poucos nesse tempo e a logo pulsa a cada 2 segundos.
+- Um clique na tela de abertura pula a espera e abre o programa na hora.

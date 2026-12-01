@@ -38,7 +38,12 @@ LARGURA_CARTAO = 500
 ALTURA_CARTAO = 300
 MARGEM_SOMBRA = 26
 RAIO = 20
-TEMPO_MINIMO = 1.4  # segundos: tempo para a animacao ser vista
+# Tempo minimo na tela, em segundos, para a animacao da logo ser vista
+# (um clique na tela de abertura pula a espera).
+TEMPO_MINIMO = 6.5
+# Parte da barra preenchida pelas etapas de carregamento; o restante enche
+# devagar durante o tempo minimo.
+FRACAO_ETAPAS = 0.6
 
 
 def _fonte(tamanho, peso=QFont.Weight.Normal):
@@ -66,6 +71,7 @@ class TelaAbertura(QWidget):
         self._inicio = time.monotonic()
         self._status = "Iniciando..."
         self._progresso = 0.0  # valor mostrado (animado)
+        self._pular = False
         self._icone = QPixmap(str(ICONE))
 
         margem = MARGEM_SOMBRA if sombra else 0
@@ -103,7 +109,7 @@ class TelaAbertura(QWidget):
             self._animar_opacidade(0.0, 1.0, 260)
         QApplication.processEvents()
 
-    def definir_status(self, texto, progresso):
+    def definir_status(self, texto, progresso, duracao=450):
         self._status = texto
         progresso = max(0.0, min(1.0, float(progresso)))
         if not self._animada:
@@ -111,6 +117,7 @@ class TelaAbertura(QWidget):
             self.update()
             return
         self._anim_progresso.stop()
+        self._anim_progresso.setDuration(max(1, int(duracao)))
         self._anim_progresso.setStartValue(self._progresso)
         self._anim_progresso.setEndValue(progresso)
         self._anim_progresso.start()
@@ -128,12 +135,18 @@ class TelaAbertura(QWidget):
         total = max(1, len(etapas))
         try:
             for indice, (texto, funcao) in enumerate(etapas):
-                self.definir_status(texto, (indice + 0.35) / total)
+                self.definir_status(texto, FRACAO_ETAPAS * (indice + 0.35) / total)
                 resultado = funcao()
-                self.definir_status(texto, (indice + 1) / total)
-            self.definir_status("Pronto", 1.0)
+                self.definir_status(texto, FRACAO_ETAPAS * (indice + 1) / total)
+
             restante = TEMPO_MINIMO - (time.monotonic() - self._inicio)
-            self._processar(max(0.35, restante))
+            if restante > 0.6 and self._animada:
+                # A barra termina de encher devagar enquanto a logo pulsa.
+                espera = restante - 0.35
+                self.definir_status("Quase pronto...", 1.0, duracao=espera * 1000)
+                self._processar(espera, interrompivel=True)
+            self.definir_status("Pronto", 1.0, duracao=250)
+            self._processar(0.35)
         except BaseException:
             self.fechar()
             raise
@@ -150,9 +163,15 @@ class TelaAbertura(QWidget):
 
     # ---- Internos --------------------------------------------------------
 
-    def _processar(self, segundos):
+    def mousePressEvent(self, _evento):
+        # Um clique pula a espera da animacao.
+        self._pular = True
+
+    def _processar(self, segundos, interrompivel=False):
         limite = time.monotonic() + segundos
         while time.monotonic() < limite:
+            if interrompivel and self._pular:
+                break
             QApplication.processEvents()
             time.sleep(0.01)
 
@@ -231,7 +250,7 @@ def desenhar_tela(painter, margem, sombra, t, status, progresso, icone):
         painter.drawEllipse(QPointF(cartao.right() - 40, cartao.top() + 30), raio, raio)
 
     # Icone "respirando" com um reflexo passando.
-    escala = 1.0 + 0.035 * math.sin(t * 2.2)
+    escala = 1.0 + 0.045 * math.sin(t * math.pi)  # uma pulsacao a cada 2 s
     lado = 118 * escala
     area_icone = QRectF(
         cartao.left() + 40 + (118 - lado) / 2,
